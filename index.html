@@ -82,8 +82,9 @@ button.art{border-color:var(--warn);color:#ffe3a6}
 .tag.art{color:var(--warn);border-color:var(--warn)}
 #sum{white-space:pre-line}
 .src{font-size:13px;color:var(--mute);margin:0}
-@media(max-width:900px){html,body{height:auto}body{display:block}main{grid-template-columns:minmax(0,1fr)}.fig{height:min(62vh,460px)}.side{overflow:visible}}
-@media(max-width:420px){.vit b{font-size:44px}}
+@media(max-width:900px),(max-height:700px){html,body{height:auto}body{display:block}main{grid-template-columns:minmax(0,1fr)}.left{grid-template-rows:auto auto auto}.fig{height:clamp(320px,62vh,460px)}.side{overflow:visible}}
+@media(max-width:600px){h1{font-size:26px}.chips{gap:4px}.chip{font-size:12px;padding:4px 8px}.tools{gap:6px}button,.btn{padding:0 10px;font-size:14px}.hint{font-size:13px}main{gap:10px}}
+@media(max-width:420px){.vit b{font-size:44px}.vit{padding:8px 10px}}
 </style>
 </head>
 <body>
