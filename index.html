@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edge NICU Bluetooth</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE clinical work tool, calm until something matters
+   IDEA a bedside patient monitor: black glass, coloured numerics, waveform lanes; the clinician writes on it with a Pencil
+   PICTURE the live PR and SpO2 trend lanes with alarm episodes, threshold lines, forecast and Pencil ink
+   COLOUR monitor black ground, PR green, SpO2 cyan, alarm red, held-alarm amber, Pencil ink in warm white
+   TYPE Barlow Condensed for numerics, Inter for text
+   LAYOUT iPad: trend canvas left (most of the screen), vitals and model column right; phone: title, canvas, vitals, tools stacked */
+:root{color-scheme:dark;--bg:#05090b;--panel:#0c1417;--line:#1c2a2f;--ink:#e6efed;--mute:#93a7a6;--pr:#3ee07f;--sp:#43c9ff;--al:#ff5252;--warn:#ffb627;--pen:#fff1cc}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;overflow-x:clip;display:grid;grid-template-rows:auto minmax(0,1fr)}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 20px;padding:12px max(16px,2vw)}
+h1{margin:0;font:600 32px/1.05 "Barlow Condensed",Inter,sans-serif;letter-spacing:-.01em}
+h1 small{display:block;font:400 14px/1.4 Inter,sans-serif;color:var(--mute);margin-top:2px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{padding:5px 10px;border:1px solid var(--line);border-radius:99px;font-size:13px;color:var(--mute);white-space:nowrap}
+.chip b{color:var(--ink);font-weight:600}
+.chip.ok{border-color:color-mix(in srgb,var(--pr) 50%,transparent)}
+.chip.ok b{color:var(--pr)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:12px;padding:0 max(16px,2vw) 14px;min-height:0}
+.left{display:grid;grid-template-rows:minmax(0,1fr) auto auto;gap:10px;min-height:0}
+.left{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.fig{position:relative;min-height:340px;border-radius:14px;background:var(--panel);border:1px solid var(--line);overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#pop{position:absolute;display:none;width:230px;padding:12px;border-radius:12px;background:#132024;border:1px solid #2d4147;box-shadow:0 8px 24px #0008;z-index:2}
+#pop p{margin:0 0 8px;font-size:14px}
+#pop .row{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,.btn{font:500 15px Inter,sans-serif;color:var(--ink);background:#132024;border:1px solid #2a3c41;border-radius:10px;min-height:44px;padding:0 14px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+button:hover,.btn:hover{background:#1a2b30}
+button:focus-visible,.btn:focus-visible,input:focus-visible+span{outline:2px solid var(--sp);outline-offset:2px}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.bt{background:#0d2a3a;border-color:var(--sp);color:#cdefff;font-weight:600}
+button.bt.on{background:var(--sp);color:#02131c}
+.chip.bt{border-color:var(--sp)}
+.chip.bt b{color:var(--sp)}
+button.real{border-color:var(--al);color:#ffd0d0}
+button.art{border-color:var(--warn);color:#ffe3a6}
+.seg{display:flex}
+.seg button{border-radius:0;margin-left:-1px}
+.seg button:first-child{border-radius:10px 0 0 10px}
+.seg button:last-child{border-radius:0 10px 10px 0}
+.tog{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-size:15px;cursor:pointer}
+.tog input{width:20px;height:20px;accent-color:var(--pen)}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.hint{margin:0;color:var(--mute);font-size:14px}
+.hint b{color:var(--pen);font-weight:600}
+.side{display:flex;flex-direction:column;gap:10px;overflow:auto;min-height:0;padding-bottom:4px}
+.vits{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.vit{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 14px}
+.vit .lab{font-size:13px;color:var(--mute)}
+.vit b{display:block;font:600 clamp(48px,6vw,64px)/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.vit.pr b{color:var(--pr)}
+.vit.sp b{color:var(--sp)}
+.vit p{margin:4px 0 0;font-size:13px;color:var(--mute)}
+.alarm{border-radius:14px;padding:12px 14px;font-weight:600;border:1px solid var(--line);background:var(--panel)}
+.alarm.red{background:var(--al);color:#1a0505;border-color:var(--al)}
+.alarm.amber{background:#3a2a05;color:var(--warn);border-color:var(--warn)}
+.alarm small{display:block;font-weight:400;font-size:13px;opacity:.9}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.card h2{margin:0 0 6px;font:600 20px/1.1 "Barlow Condensed",sans-serif}
+.card p{margin:0 0 8px;font-size:14px}
+.bar{display:grid;grid-template-columns:7.5em minmax(0,1fr) 3.2em;gap:8px;align-items:center;font-size:13px;margin:4px 0}
+.trk{position:relative;height:10px;background:#0a1113;border-radius:5px}
+.trk::before{content:"";position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:var(--mute)}
+.trk i{position:absolute;top:0;bottom:0;border-radius:5px}
+.bar span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+#log{list-style:none;margin:0;padding:0;font-size:13px}
+#log li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;padding:6px 0;border-top:1px solid var(--line);align-items:center}
+#log li:first-child{border-top:0}
+#log time{font-variant-numeric:tabular-nums;color:var(--mute);white-space:nowrap}
+.tag{font-size:12px;padding:2px 8px;border-radius:99px;white-space:nowrap;border:1px solid var(--line)}
+.tag.real{color:#ffb3b3;border-color:var(--al)}
+.tag.art{color:var(--warn);border-color:var(--warn)}
+#sum{white-space:pre-line}
+.src{font-size:13px;color:var(--mute);margin:0}
+@media(max-width:900px){html,body{height:auto}body{display:block}main{grid-template-columns:minmax(0,1fr)}.fig{height:min(62vh,460px)}.side{overflow:visible}}
+@media(max-width:420px){.vit b{font-size:44px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Edge NICU Monitor<small>Bed 3 · neonate · all processing on this device</small></h1>
+  <div class="chips" aria-live="polite">
+    <span class="chip" id="cBle">Bluetooth: <b>not connected</b></span>
+    <span class="chip ok" id="cNet"></span>
+    <span class="chip ok"><b>0 B</b> sent to cloud</span>
+    <span class="chip" id="cMs"></span>
+    <span class="chip" id="cN"></span>
+  </div>
+</header>
+<main>
+  <div class="left">
+    <div class="fig" id="fig">
+      <canvas id="cv" aria-label="Live pulse rate and SpO2 trend. Draw with Apple Pencil to label alarm episodes."></canvas>
+      <div id="pop" role="dialog" aria-label="Label this episode"></div>
+    </div>
+    <div class="tools">
+      <button id="ble" class="bt">Connect laptop</button>
+      <button id="play">Pause</button>
+      <div class="seg" role="group" aria-label="Playback speed">
+        <button data-sp="1">1×</button><button data-sp="4" aria-pressed="true">4×</button><button data-sp="10">10×</button>
+      </div>
+      <label class="tog"><input type="checkbox" id="finger"> Finger can draw</label>
+      <button id="undo">Undo ink</button>
+      <label class="btn" for="file">Open patient file</label>
+      <input class="vh" type="file" id="file" accept=".csv,.txt,.xlsx,.xls">
+      <button id="reset">Restart demo</button>
+    </div>
+    <p class="hint"><b>Laptop link:</b> run run_ble_oximeter.bat on the laptop, then tap Connect laptop (open this page in the Bluefy browser on iPad). <b>Apple Pencil:</b> write or draw freely; circle an alarm dip and pause to label it real or artefact · drag a dashed line to move the alarm threshold · hover to read values. Fingers are ignored while drawing.</p>
+  </div>
+  <aside class="side">
+    <div class="vits">
+      <div class="vit pr"><span class="lab">Pulse rate, bpm</span><b id="vPR">--</b><p id="sPR"></p></div>
+      <div class="vit sp"><span class="lab">SpO2, %</span><b id="vSP">--</b><p id="sSP"></p></div>
+    </div>
+    <div class="alarm" id="alarm" aria-live="assertive">No alarms</div>
+    <section class="card"><h2>On-device model</h2><p id="mTxt"></p><div id="mBars"></div></section>
+    <section class="card"><h2>Episodes</h2><ul id="log"></ul></section>
+    <section class="card"><h2>Shift note</h2><p id="sum"></p><button id="copy">Copy note</button></section>
+    <p class="src" id="src"></p>
+  </aside>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const C={pr:'#3ee07f',sp:'#43c9ff',al:'#ff5252',warn:'#ffb627',pen:'#fff1cc',mute:'#93a7a6',line:'#1c2a2f',panel:'#0c1417',ink:'#e6efed'};
+const WIN=180,FC=30,MAX=3600,HOLD=0.35;
+let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+const gauss=()=>(rnd()+rnd()+rnd()-1.5)*1.4;
+const clampv=(v,a,b)=>Math.max(a,Math.min(b,v));
+const fmt=t=>{t=Math.max(0,Math.round(t));return String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')};
+let S={t:[],pr:[],sp:[],ts:[]},clock=0,thr={PR:100,SpO2:90};
+let labels=[],inks=[],eps=[],fc={},model={w:[0,0,0,0],ready:false,n:[0,0]};
+let speed=4,paused=false,hold=false,fingerDraw=false,queue=null,fileName='',procMs=0,processed=0;
+let mode='sim',pending=[],bleDev=null,bleCount=0;
+const SVC='a3c87500-8ed3-4bdf-8a39-a01bebede295',CHR='a3c87501-8ed3-4bdf-8a39-a01bebede295';
+const sim={};
+
+/* ---------- simulated neonate ---------- */
+const env=(k,a,h,b)=>k<0?0:k<a?k/a:k<a+h?1:k<a+h+b?1-(k-a-h)/b:0;
+function mkEv(type,t){
+  if(type==='desat'){const h=6+(rnd()*8|0),cpl=rnd()<.5;return{type,t,d:sim.sp-(80+rnd()*6),h,cpl,pd:30+rnd()*25,end:18+h+(cpl?4:0)}}
+  if(type==='brady'){const h=5+(rnd()*6|0);return{type,t,pd:sim.pr-(70+rnd()*22),h,end:10+h}}
+  const h=1+(rnd()*3|0);return{type,t,h,end:h,v:type==='artS'?62+rnd()*10:45+rnd()*20};
+}
+function simStep(t){
+  sim.pr+=(142-sim.pr)*.02+gauss()*.6;sim.sp+=(96.5-sim.sp)*.05+gauss()*.15;
+  if(!sim.ev&&t>=sim.next){
+    let type;if(sim.forced.length)type=sim.forced.shift()[1];
+    else{const r=rnd();type=r<.4?'desat':r<.7?'brady':(rnd()<.5?'artS':'artP')}
+    sim.ev=mkEv(type,t);sim.log.push(sim.ev);
+  }
+  let pr=sim.pr+gauss()*1.5,sp=sim.sp+gauss()*.4;
+  if(sim.ev){const e=sim.ev,k=t-e.t;
+    if(e.type==='desat'){sp-=e.d*env(k,10,e.h,8);if(e.cpl)pr-=e.pd*env(k-4,6,e.h,6)}
+    else if(e.type==='brady')pr-=e.pd*env(k,5,e.h,5);
+    else if(e.type==='artS'){if(k<e.h)sp=e.v+gauss()}
+    else if(k<e.h)pr=e.v+gauss()*3;
+    if(k>=e.end){sim.ev=null;sim.next=sim.forced.length?sim.forced[0][0]:t+35+rnd()*45}
+  }
+  return[Math.round(clampv(pr,40,230)),Math.round(clampv(sp,50,100))];
+}
+function push(t,pr,sp,ts){S.t.push(t);S.pr.push(pr);S.sp.push(sp);S.ts.push(ts||'');if(S.t.length>MAX)for(const k in S)S[k].shift()}
+function tickSample(){
+  if(queue){
+    if(queue.i>=queue.rows.length){paused=true;$('#play').textContent='Play';$('#src').textContent='End of '+fileName+'. Restart demo to go back to the simulated neonate.';return}
+    const r=queue.rows[queue.i++];push(clock,r[0],r[1],r[2]);
+  }else{const[p,s]=simStep(clock);push(clock,p,s)}
+  clock++;process();
+}
+
+/* ---------- on-device processing ---------- */
+function process(){const a=performance.now();scan();forecast();const d=performance.now()-a;procMs=processed?procMs*.9+d*.1:d;processed++}
+function mkEp(ch,v,i0,i1,open){
+  let mn=1e9,rate=0;for(let i=i0;i<=i1;i++)mn=Math.min(mn,v[i]);
+  for(let i=Math.max(1,i0-2);i<=Math.min(v.length-1,i1+1);i++){const d=Math.abs(v[i]-v[i-1]);if(d>rate)rate=d}
+  return{ch,t0:S.t[i0],t1:S.t[i1],dur:i1-i0+1,depth:thr[ch]-mn,nadir:mn,rate,open,ts:S.ts[i0]};
+}
+function scan(){
+  eps=[];
+  for(const ch of['PR','SpO2']){const v=ch==='PR'?S.pr:S.sp,th=thr[ch];let i0=-1;
+    for(let i=0;i<=v.length;i++){const below=i<v.length&&v[i]<th;
+      if(below&&i0<0)i0=i;
+      if(!below&&i0>=0){eps.push(mkEp(ch,v,i0,i-1,i===v.length));i0=-1}}}
+  for(const e of eps){const L=labels.find(l=>l.ch===e.ch&&l.t0<=e.t1+1&&l.t1>=e.t0-1);e.label=L?L.label:null;e.p=model.ready?pred(e):null}
+}
+function feats(e){const k=e.ch==='PR'?40:12;return[1,Math.min(e.dur,60)/20,e.depth/k,e.rate/k]}
+const sig=z=>1/(1+Math.exp(-z));
+function pred(e){const f=feats(e);let z=0;for(let i=0;i<4;i++)z+=model.w[i]*f[i];return sig(z)}
+function train(){
+  const n1=labels.filter(l=>l.label==='real').length,n0=labels.length-n1;
+  model.n=[n1,n0];model.ready=n1>0&&n0>0;if(!labels.length){model.w=[0,0,0,0];return}
+  const w=[0,0,0,0];
+  for(let it=0;it<400;it++){const g=[0,0,0,0];
+    for(const l of labels){let z=0;for(let i=0;i<4;i++)z+=w[i]*l.f[i];const p=sig(z),y=l.label==='real'?1:0;for(let i=0;i<4;i++)g[i]+=(p-y)*l.f[i]}
+    for(let i=0;i<4;i++)w[i]-=.5*(g[i]/labels.length+(i?.02*w[i]:0))}
+  model.w=w;
+}
+function forecast(){
+  for(const ch of['PR','SpO2']){const v=ch==='PR'?S.pr:S.sp,n=v.length,xs=[],ys=[];
+    for(let i=Math.max(0,n-20);i<n;i++)if(!isNaN(v[i])){xs.push(S.t[i]);ys.push(v[i])}
+    if(xs.length<5){fc[ch]=null;continue}
+    const mx=xs.reduce((a,b)=>a+b)/xs.length,my=ys.reduce((a,b)=>a+b)/ys.length;let sxy=0,sxx=0;
+    xs.forEach((x,i)=>{sxy+=(x-mx)*(ys[i]-my);sxx+=(x-mx)**2});
+    const b=sxx?sxy/sxx:0,tl=S.t[n-1],a=my+b*(tl-mx);
+    const cross=b<0&&a>=thr[ch]?(thr[ch]-a)/b:null;
+    fc[ch]={a,b,tl,cross:cross!=null&&cross<=FC?cross:null};
+  }
+}
+function addLabel(ep,lab,sample){
+  labels=labels.filter(l=>!(l.ch===ep.ch&&l.t0<=ep.t1+1&&l.t1>=ep.t0-1));
+  const l={ch:ep.ch,t0:ep.t0,t1:ep.t1,label:lab,f:feats(ep),sample:!!sample};labels.push(l);return l;
+}
+
+/* ---------- canvas ---------- */
+const cv=$('#cv'),ctx=cv.getContext('2d'),fig=$('#fig');
+let G={},hover=null,stroke=null,drag=null,activeId=null,group=[],gTimer=null,gCands=[],lastP={x:0,y:0};
+const lanes=[{ch:'PR',min:40,max:200,col:C.pr,ticks:[60,100,140,180],unit:'bpm',name:'PR'},{ch:'SpO2',min:60,max:100,col:C.sp,ticks:[70,80,90,100],unit:'%',name:'SpO2'}];
+const vals=ln=>ln.ch==='PR'?S.pr:S.sp;
+const xOf=t=>G.L+(t-G.tS)/(WIN+FC)*G.pw;
+const tOfX=x=>G.tS+(x-G.L)/G.pw*(WIN+FC);
+const yOf=(ln,v)=>ln.top+(1-(clampv(v,ln.min,ln.max)-ln.min)/(ln.max-ln.min))*G.lh;
+const vOfY=(ln,y)=>ln.min+(1-(y-ln.top)/G.lh)*(ln.max-ln.min);
+function geom(){
+  const W=cv.clientWidth,H=cv.clientHeight,dpr=window.devicePixelRatio||1;
+  if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  const now=S.t.length?S.t[S.t.length-1]:0,L=44,R=10,T=10,B=26,gap=16;
+  const lh=(H-T-B-gap)/2;lanes[0].top=T;lanes[1].top=T+lh+gap;
+  G={W,H,L,R,T,B,pw:W-L-R,lh,now,tS:now-WIN};
+}
+function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
+function drawInk(k){
+  const ln=lanes[k.lane];ctx.strokeStyle=C.pen;ctx.lineCap='round';
+  for(let i=1;i<k.pts.length;i++){const a=k.pts[i-1],b=k.pts[i];ctx.lineWidth=b.w;ctx.beginPath();ctx.moveTo(xOf(a.t),yOf(ln,a.v));ctx.lineTo(xOf(b.t),yOf(ln,b.v));ctx.stroke()}
+}
+function draw(){
+  geom();const{W,H,L,pw,lh,now}=G;
+  ctx.clearRect(0,0,W,H);ctx.font='13px Inter, system-ui, sans-serif';
+  const xn=xOf(now),narrow=W<520;
+  for(const ln of lanes){
+    const v=vals(ln),top=ln.top;
+    ctx.save();ctx.beginPath();ctx.rect(L,top,pw,lh);ctx.clip();
+    ctx.fillStyle='#081013';ctx.fillRect(L,top,pw,lh);
+    ctx.fillStyle='#0f1b1f';ctx.fillRect(xn,top,L+pw-xn,lh);
+    ctx.strokeStyle=C.line;ctx.lineWidth=1;
+    for(const tk of ln.ticks){const y=Math.round(yOf(ln,tk))+.5;ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(L+pw,y);ctx.stroke()}
+    for(const e of eps){if(e.ch!==ln.ch)continue;const x0=xOf(e.t0-.5),x1=xOf(e.t1+.5);if(x1<L)continue;
+      const held=e.label==='artefact'||(!e.label&&e.p!=null&&e.p<HOLD);
+      ctx.fillStyle=held?'rgba(255,182,39,.16)':'rgba(255,82,82,.22)';ctx.fillRect(x0,top,Math.max(2,x1-x0),lh);
+      const tag=e.label?(e.label==='real'?'Real':'Artefact'):e.p!=null?(held?'Held ':'Alarm ')+Math.round(e.p*100)+'%':'';
+      if(tag){ctx.fillStyle=held?C.warn:'#ffb3b3';ctx.fillText(tag,Math.max(L+4,x0+2),top+16)}}
+    ctx.strokeStyle=ln.col;ctx.lineWidth=2;ctx.lineJoin='round';ctx.beginPath();let on=false;
+    for(let i=Math.max(0,Math.floor(G.tS-1)-(S.t[0]||0));i<v.length;i++){const y=v[i];if(isNaN(y)){on=false;continue}
+      const x=xOf(S.t[i]),yy=yOf(ln,y);on?ctx.lineTo(x,yy):ctx.moveTo(x,yy);on=true}
+    ctx.stroke();
+    const f=fc[ln.ch];if(f){ctx.setLineDash([5,5]);ctx.globalAlpha=.7;ctx.beginPath();ctx.moveTo(xOf(f.tl),yOf(ln,f.a));ctx.lineTo(xOf(f.tl+FC),yOf(ln,f.a+f.b*FC));ctx.stroke();ctx.globalAlpha=1;ctx.setLineDash([])}
+    const yt=yOf(ln,thr[ln.ch]);ctx.strokeStyle=drag&&drag.ln===ln?C.pen:C.al;ctx.setLineDash([7,6]);ctx.lineWidth=1.5;
+    ctx.beginPath();ctx.moveTo(L,yt);ctx.lineTo(L+pw,yt);ctx.stroke();ctx.setLineDash([]);
+    for(const k of inks)if(lanes[k.lane]===ln)drawInk(k);
+    if(stroke&&lanes[stroke.lane]===ln)drawInk(stroke);
+    ctx.restore();
+    const pl='< '+thr[ln.ch]+' '+ln.unit,pwid=ctx.measureText(pl).width+30,px=L+pw-pwid-6;
+    rr(px,yt-13,pwid,26,13);ctx.fillStyle='#2a0c0c';ctx.fill();ctx.strokeStyle=C.al;ctx.stroke();
+    ctx.fillStyle='#ffd0d0';ctx.fillText(pl,px+10,yt+4.5);ctx.fillStyle=C.al;ctx.beginPath();ctx.arc(px+pwid-11,yt,4,0,7);ctx.fill();
+    ctx.fillStyle=C.mute;ctx.textAlign='right';for(const tk of ln.ticks)ctx.fillText(tk,L-6,yOf(ln,tk)+4.5);ctx.textAlign='left';
+    ctx.fillStyle=ln.col;ctx.font='600 13px Inter, sans-serif';ctx.fillText(ln.name+' '+ln.unit,L+8,top+lh-8);ctx.font='13px Inter, system-ui, sans-serif';
+  }
+  const step=narrow?60:30;ctx.fillStyle=C.mute;ctx.textAlign='center';
+  for(let s=Math.ceil(G.tS/step)*step;s<=now;s+=step){if(s<0)continue;const x=xOf(s);if(x<L+16)continue;ctx.fillText(fmt(s),x,H-8)}
+  ctx.fillStyle=C.ink;ctx.fillText('now',xn,H-8);if(!narrow){ctx.fillStyle=C.mute;ctx.fillText('forecast',(xn+L+pw)/2,H-8)}
+  ctx.textAlign='left';ctx.strokeStyle='#ffffff55';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(xn,G.T);ctx.lineTo(xn,H-G.B);ctx.stroke();
+  if(hover&&!stroke&&S.t.length){const t=Math.round(tOfX(hover.x)),i=t-S.t[0];
+    if(i>=0&&i<S.t.length){const x=xOf(t);ctx.strokeStyle=C.pen;ctx.beginPath();ctx.moveTo(x,G.T);ctx.lineTo(x,H-G.B);ctx.stroke();
+      const txt=fmt(t)+'  PR '+(isNaN(S.pr[i])?'--':S.pr[i])+'  SpO2 '+(isNaN(S.sp[i])?'--':S.sp[i]),tw=ctx.measureText(txt).width+16,bx=clampv(x+8,L,W-tw-4);
+      rr(bx,G.T+4,tw,26,8);ctx.fillStyle='#132024';ctx.fill();ctx.fillStyle=C.pen;ctx.fillText(txt,bx+8,G.T+21)}}
+}
+
+/* ---------- Pencil input ---------- */
+function pos(e){const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}}
+function laneAt(y){return y<lanes[1].top-8?0:1}
+const allowed=e=>e.pointerType!=='touch'||fingerDraw;
+cv.addEventListener('pointerdown',e=>{
+  if(activeId!=null||!allowed(e))return;
+  if($('#pop').style.display==='block')closePop('note');
+  clearTimeout(gTimer);
+  e.preventDefault();const p=pos(e),k=laneAt(p.y),ln=lanes[k];
+  activeId=e.pointerId;cv.setPointerCapture(e.pointerId);hold=true;hover=null;
+  if(Math.abs(p.y-yOf(ln,thr[ln.ch]))<16){drag={ln};return}
+  stroke={lane:k,pts:[{t:tOfX(p.x),v:vOfY(ln,p.y),w:1.5+(e.pressure||.5)*4}]};
+});
+cv.addEventListener('pointermove',e=>{
+  const p=pos(e);
+  if(e.pointerId!==activeId){if(e.buttons===0&&e.pointerType!=='touch')hover=p;return}
+  if(drag){const ln=drag.ln,lim=ln.ch==='PR'?[60,140]:[75,98];thr[ln.ch]=Math.round(clampv(vOfY(ln,p.y),lim[0],lim[1]));return}
+  if(stroke){const ln=lanes[stroke.lane],evs=e.getCoalescedEvents?e.getCoalescedEvents():[e];
+    for(const c of evs){const q=pos(c);stroke.pts.push({t:tOfX(q.x),v:vOfY(ln,q.y),w:1.5+(c.pressure||.5)*4})}}
+});
+cv.addEventListener('pointerleave',()=>{hover=null});
+/* Strokes written without a pause form one group; after 1.2 s of no Pencil the group is
+   kept as a note, or, if it touches an alarm episode, one popup asks how to label it. */
+function closePop(l){
+  if(l==='erase')inks=inks.filter(k=>!group.includes(k));
+  else if((l==='real'||l==='artefact')&&group.length){group[group.length-1].labels=gCands.map(c=>addLabel(c,l));train()}
+  $('#pop').style.display='none';group=[];gCands=[];hold=false;process();update();
+}
+function showPop(){
+  if(!group.length){hold=false;return}
+  gCands=[...new Set(group.flatMap(k=>{const ch=lanes[k.lane].ch,ts=k.pts.map(q=>q.t),t0=Math.min(...ts),t1=Math.max(...ts);
+    return eps.filter(ep=>ep.ch===ch&&ep.t1>=t0-3&&ep.t0<=t1+3)}))];
+  if(!gCands.length){closePop('note');return}
+  const c=gCands,pop=$('#pop');
+  pop.innerHTML='<p>'+(c.length>1?c.length+' alarm episodes':c[0].ch+' episode, '+c[0].dur+' s, nadir '+c[0].nadir)+' under your ink. What is it?</p><div class="row"><button class="real" data-l="real">Real event</button><button class="art" data-l="artefact">Artefact</button><button data-l="note">Just a note</button><button data-l="erase">Erase</button></div>';
+  pop.style.left=clampv(lastP.x+12,8,G.W-238)+'px';pop.style.top=clampv(lastP.y-30,8,G.H-150)+'px';pop.style.display='block';
+  pop.onclick=ev=>{const b=ev.target.closest('button');if(b)closePop(b.dataset.l)};
+}
+function endPtr(e){
+  if(e.pointerId!==activeId)return;activeId=null;
+  if(drag){drag=null;hold=group.length>0;if(hold)gTimer=setTimeout(showPop,1200);process();update();return}
+  const k=stroke;stroke=null;if(!k){hold=group.length>0;return}
+  if(k.pts.length===1)k.pts.push({t:k.pts[0].t+.1,v:k.pts[0].v,w:k.pts[0].w});
+  inks.push(k);group.push(k);lastP=pos(e);
+  clearTimeout(gTimer);gTimer=setTimeout(showPop,1200);
+}
+cv.addEventListener('pointerup',endPtr);cv.addEventListener('pointercancel',endPtr);
+
+/* ---------- side panel ---------- */
+function update(){
+  const n=S.t.length-1;if(n<0)return;
+  $('#vPR').textContent=isNaN(S.pr[n])?'--':S.pr[n];$('#vSP').textContent=isNaN(S.sp[n])?'--':S.sp[n];
+  const fl=ch=>{const f=fc[ch];return f?(f.cross!=null?'Forecast: below '+thr[ch]+' in ~'+Math.round(f.cross)+' s':'30 s forecast '+Math.round(f.a+f.b*FC)):''};
+  $('#sPR').textContent=fl('PR');$('#sSP').textContent=fl('SpO2');
+  const open=eps.filter(e=>e.open),al=$('#alarm');
+  const live=open.filter(e=>!(e.label==='artefact'||(!e.label&&e.p!=null&&e.p<HOLD)));
+  if(live.length){const e=live[0];al.className='alarm red';al.innerHTML=(e.ch==='PR'?'Bradycardia, PR ':'Desaturation, SpO2 ')+e.nadir+(e.ch==='PR'?' bpm':' %')+'<small>'+e.dur+' s below '+thr[e.ch]+(e.p!=null?' · model: '+Math.round(e.p*100)+'% likely real':'')+'</small>'}
+  else if(open.length){const e=open[0];al.className='alarm amber';al.innerHTML='Probable artefact, alarm held<small>'+e.ch+' '+e.nadir+' for '+e.dur+' s · model: '+(e.p!=null?Math.round(e.p*100)+'% likely real':'labelled artefact')+'</small>'}
+  else{const w=['SpO2','PR'].find(c=>fc[c]&&fc[c].cross!=null);
+    if(w){al.className='alarm amber';al.innerHTML=(w==='PR'?'Bradycardia':'Desaturation')+' predicted in ~'+Math.round(fc[w].cross)+' s<small>trend forecast, last 20 s</small>'}
+    else{al.className='alarm';al.innerHTML='No alarms<small>PR &lt; '+thr.PR+' bpm or SpO2 &lt; '+thr.SpO2+'% raises one</small>'}}
+  $('#cNet').innerHTML=navigator.onLine?'Network on · <b>not used</b>':'<b>Offline</b> · still running';
+  $('#cMs').innerHTML='<b>'+procMs.toFixed(2)+' ms</b> per reading';
+  $('#cN').innerHTML='<b>'+processed.toLocaleString()+'</b> readings processed';
+  const closed=eps.filter(e=>!e.open),heldN=closed.filter(e=>!e.label&&e.p!=null&&e.p<HOLD).length;
+  $('#mTxt').textContent=model.ready
+    ?'Logistic model trained here from '+labels.length+' Pencil labels ('+model.n[0]+' real, '+model.n[1]+' artefact). Held '+heldN+' unlabelled alarm'+(heldN===1?'':'s')+' as probable artefact.'
+    :'Circle one real event and one artefact with the Pencil to train it. Until then every episode alarms.';
+  const names=['Longer episode','Deeper drop','Steeper drop'],mx=Math.max(1,...model.w.slice(1).map(Math.abs));
+  $('#mBars').innerHTML=model.w.slice(1).map((w,i)=>{const pct=Math.abs(w)/mx*50;
+    return'<div class="bar"><span>'+names[i]+'</span><span class="trk"><i style="'+(w>=0?'left:50%':'right:50%')+';width:'+pct+'%;background:'+(w>=0?C.al:C.warn)+'"></i></span><span>'+(w>=0?'+':'')+w.toFixed(1)+'</span></div>'}).join('')
+    +'<p class="src" style="margin-top:6px">Right of centre pushes towards real event, left towards artefact.</p>';
+  const rows=[...eps].sort((a,b)=>b.t0-a.t0).slice(0,25);
+  $('#log').innerHTML=rows.length?rows.map(e=>{const held=e.label==='artefact'||(!e.label&&e.p!=null&&e.p<HOLD);
+    const tag=e.label?'<span class="tag '+(e.label==='real'?'real':'art')+'">'+(e.label==='real'?'Real':'Artefact')+'</span>':e.p!=null?'<span class="tag '+(held?'art':'real')+'">'+(held?'Held ':'Alarm ')+Math.round(e.p*100)+'%</span>':'<span class="tag">Unlabelled</span>';
+    return'<li><time>'+esc(e.ts||fmt(e.t0))+'</time><span>'+e.ch+' '+e.dur+' s, nadir '+e.nadir+(e.open?' · ongoing':'')+'</span>'+tag+'</li>'}).join(''):'<li><span></span><span>No episodes yet</span><span></span></li>';
+  const sum=ch=>{const a=closed.filter(e=>e.ch===ch);if(!a.length)return'none';return a.length+', lowest '+Math.min(...a.map(e=>e.nadir))+', longest '+Math.max(...a.map(e=>e.dur))+' s'};
+  const lr=labels.filter(l=>l.label==='real').length;
+  $('#sum').textContent='Bed 3, '+fmt(S.t.length)+' of data '+(mode==='ble'?'streamed from the laptop over Bluetooth':queue?'replayed from '+fileName:'from the simulated neonate')+'.\nDesaturation (SpO2 < '+thr.SpO2+'%): '+sum('SpO2')+'.\nBradycardia (PR < '+thr.PR+' bpm): '+sum('PR')+'.\nClinician labels: '+lr+' real, '+(labels.length-lr)+' artefact. Alarms held as artefact: '+heldN+'.\nProcessed on this device; nothing sent to a server.';
+}
+
+/* ---------- controls ---------- */
+function bleUI(state){const b=$('#ble'),c=$('#cBle');
+  if(state==='on'){b.textContent='Disconnect laptop';b.classList.add('on');c.className='chip bt';c.innerHTML='Bluetooth: <b>laptop connected</b> · '+bleCount.toLocaleString()+' readings'}
+  else if(state==='wait'){b.textContent='Connecting…';c.className='chip';c.innerHTML='Bluetooth: <b>connecting</b>'}
+  else{b.textContent='Connect laptop';b.classList.remove('on');c.className='chip';c.innerHTML='Bluetooth: <b>'+(state||'not connected')+'</b>'}
+  document.querySelectorAll('[data-sp]').forEach(x=>x.disabled=mode==='ble');
+}
+function bleStop(){const d=bleDev;bleDev=null;if(d&&d.gatt&&d.gatt.connected)d.gatt.disconnect();bleUI()}
+function onReading(ev){
+  const txt=new TextDecoder().decode(ev.target.value),m=/PR\s+(\d+|--)\s+SpO2\s+(\d+|--)/.exec(txt);if(!m)return;
+  pending.push([m[1]==='--'?NaN:+m[1],m[2]==='--'?NaN:+m[2],new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})]);
+  bleCount++;bleUI('on');
+}
+async function bleStart(){
+  if(!navigator.bluetooth){$('#src').textContent='This browser has no Bluetooth access. On the iPad, open this page in the Bluefy browser (free on the App Store). Safari cannot use Bluetooth.';return}
+  try{bleUI('wait');let dev;
+    try{dev=await navigator.bluetooth.requestDevice({filters:[{services:[SVC]}]})}
+    catch(e){if(e.name==='NotFoundError'&&/cancel/i.test(e.message))throw e;dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[SVC]})}
+    const server=await dev.gatt.connect(),svc=await server.getPrimaryService(SVC),ch=await svc.getCharacteristic(CHR);
+    ch.addEventListener('characteristicvaluechanged',onReading);await ch.startNotifications();
+    dev.addEventListener('gattserverdisconnected',()=>{if(bleDev===dev){bleDev=null;bleUI('laptop disconnected');$('#src').textContent='Laptop stopped sending. The chart keeps the last readings. Tap Connect laptop to resume.'}});
+    bleDev=dev;
+    S={t:[],pr:[],sp:[],ts:[]};clock=0;labels=[];inks=[];queue=null;processed=0;procMs=0;pending=[];bleCount=0;train();scan();
+    mode='ble';paused=false;$('#play').textContent='Pause';bleUI('on');
+    $('#src').textContent='Live: readings arrive from the laptop over Bluetooth, one per second, and are processed on this iPad. No Wi-Fi or internet in the path.';update();
+  }catch(e){bleUI(e.name==='NotFoundError'?'not connected':'failed');
+    $('#src').textContent=e.name==='SecurityError'?'Bluetooth is blocked inside this embedded view. Open the page directly (its own address) in Bluefy.':e.name==='NotFoundError'?'No laptop chosen. Check run_ble_oximeter.bat is running, then try again.':'Bluetooth error: '+e.message}
+}
+$('#ble').onclick=()=>bleDev?bleStop():bleStart();
+function init(){
+  mode='sim';pending=[];bleStop();
+  seed=7;Object.assign(sim,{pr:142,sp:96.5,ev:null,next:30,forced:[[30,'desat'],[85,'artS'],[130,'brady'],[185,'artP']],log:[]});
+  S={t:[],pr:[],sp:[],ts:[]};clock=0;labels=[];inks=[];queue=null;fileName='';thr={PR:100,SpO2:90};processed=0;procMs=0;
+  for(let i=0;i<235;i++){const[p,s]=simStep(clock);push(clock,p,s);clock++}
+  scan();
+  for(const[type,lab]of[['desat','real'],['artS','artefact']]){const ev=sim.log.find(e=>e.type===type);if(!ev)continue;
+    const ep=eps.find(e=>e.ch==='SpO2'&&e.t1>=ev.t&&e.t0<=ev.t+ev.end);if(!ep)continue;
+    const l=addLabel(ep,lab,true),tc=(ep.t0+ep.t1)/2,rt=(ep.t1-ep.t0)/2+5,vc=(ep.nadir+thr.SpO2)/2,rv=(thr.SpO2-ep.nadir)/2+3,pts=[];
+    for(let i=0;i<=44;i++){const a=i/40*Math.PI*2-.6,j=1+Math.sin(i*1.7)*.04;pts.push({t:tc+Math.cos(a)*rt*j,v:vc+Math.sin(a)*rv*j,w:2+Math.sin(i/7)*.8})}
+    inks.push({lane:1,pts,labels:[l]})}
+  train();process();paused=false;$('#play').textContent='Pause';
+  $('#src').textContent='Sample data: a simulated neonate, with two episodes already labelled by Pencil. Open a CSV or Excel file with PR and SpO2 columns to replay a real recording; it is read on this iPad and never uploaded.';
+  update();
+}
+$('#play').onclick=()=>{paused=!paused;$('#play').textContent=paused?'Play':'Pause'};
+document.querySelectorAll('[data-sp]').forEach(b=>b.onclick=()=>{speed=+b.dataset.sp;document.querySelectorAll('[data-sp]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
+$('#finger').onchange=e=>{fingerDraw=e.target.checked};
+$('#undo').onclick=()=>{const k=inks.pop();if(k&&k.labels)labels=labels.filter(l=>!k.labels.includes(l));train();process();update()};
+$('#reset').onclick=init;
+$('#copy').onclick=async()=>{try{await navigator.clipboard.writeText($('#sum').textContent);$('#copy').textContent='Copied'}catch(e){$('#copy').textContent='Select the text to copy'}setTimeout(()=>$('#copy').textContent='Copy note',1800)};
+const num=x=>{const v=parseFloat(x);return isFinite(v)?v:NaN};
+function parseCSV(txt){const ln=txt.split(/\r?\n/).filter(l=>l.trim());const h=ln[0].split(',').map(s=>s.trim().replace(/^"|"$/g,''));
+  return ln.slice(1).map(l=>{const c=l.split(',');const o={};h.forEach((k,i)=>o[k]=(c[i]||'').trim().replace(/^"|"$/g,''));return o})}
+$('#file').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+  try{let rows;
+    if(/\.(csv|txt)$/i.test(f.name))rows=parseCSV(await f.text());
+    else{if(!window.XLSX)throw new Error('The Excel reader did not load. Save the sheet as CSV, or reload this page while online.');
+      const wb=XLSX.read(await f.arrayBuffer());rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:'',raw:false})}
+    const keys=Object.keys(rows[0]||{}),kp=keys.find(k=>/^\s*(pr|pulse|pulse rate|hr|heart rate)\s*$/i.test(k)),ks=keys.find(k=>/spo2|sat/i.test(k)),kt=keys.find(k=>/date|time/i.test(k));
+    if(!kp||!ks)throw new Error('Could not find PR and SpO2 columns in '+f.name+'.');
+    mode='sim';pending=[];bleStop();
+    queue={rows:rows.map(r=>[num(r[kp]),num(r[ks]),kt?String(r[kt]):'']),i:0};
+    S={t:[],pr:[],sp:[],ts:[]};clock=0;labels=[];inks=[];processed=0;train();fileName=f.name;
+    for(let i=0;i<Math.min(200,queue.rows.length);i++){const r=queue.rows[queue.i++];push(clock,r[0],r[1],r[2]);clock++}
+    process();paused=false;$('#play').textContent='Pause';
+    $('#src').textContent='Replaying '+f.name+' ('+queue.rows.length.toLocaleString()+' rows, one per second). Read on this device only.';update();
+  }catch(err){$('#src').textContent=err.message}
+  e.target.value='';
+};
+addEventListener('online',update);addEventListener('offline',update);
+
+let last=performance.now(),acc=0;
+function loop(n){const dt=Math.min(.5,(n-last)/1000);last=n;
+  if(!paused&&!hold&&mode==='ble'){if(pending.length){for(const r of pending.splice(0)){push(clock,r[0],r[1],r[2]);clock++;process()}update()}}
+  else if(!paused&&!hold&&mode==='sim'){acc+=dt*speed;let k=0;while(acc>=1&&k<50){acc-=1;tickSample();k++}if(k)update()}else acc=0;
+  draw();requestAnimationFrame(loop)}
+init();requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
