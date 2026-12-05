@@ -26,7 +26,10 @@ h1 small{display:block;font:400 14px/1.4 Inter,sans-serif;color:var(--mute);marg
 .chip.ok{border-color:color-mix(in srgb,var(--pr) 50%,transparent)}
 .chip.ok b{color:var(--pr)}
 main{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:12px;padding:0 max(16px,2vw) 14px;min-height:0}
-.left{display:grid;grid-template-rows:minmax(0,1fr) auto auto;gap:10px;min-height:0}
+.left{display:grid;grid-template-rows:minmax(0,1fr) auto auto auto;gap:10px;min-height:0}
+.scrub{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.scrub input{flex:1 1 200px;height:44px;accent-color:var(--sp)}
+.scrub span{font-size:13px;color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
 .left{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .fig{position:relative;min-height:340px;border-radius:14px;background:var(--panel);border:1px solid var(--line);overflow:hidden}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
@@ -85,6 +88,7 @@ button.art{border-color:var(--warn);color:#ffe3a6}
 @media(max-width:900px),(max-height:700px){html,body{height:auto}body{display:block}main{grid-template-columns:minmax(0,1fr)}.left{grid-template-rows:auto auto auto}.fig{height:clamp(320px,62vh,460px)}.side{overflow:visible}}
 @media(max-width:600px){h1{font-size:26px}.chips{gap:4px}.chip{font-size:12px;padding:4px 8px}.tools{gap:6px}button,.btn{padding:0 10px;font-size:14px}.hint{font-size:13px}main{gap:10px}}
 @media(max-width:420px){.vit b{font-size:44px}.vit{padding:8px 10px}}
+@media(max-width:600px){canvas{touch-action:pan-y}body.fd canvas{touch-action:none}}
 </style>
 </head>
 <body>
@@ -104,6 +108,7 @@ button.art{border-color:var(--warn);color:#ffe3a6}
       <canvas id="cv" aria-label="Live pulse rate and SpO2 trend. Draw with Apple Pencil to label alarm episodes."></canvas>
       <div id="pop" role="dialog" aria-label="Label this episode"></div>
     </div>
+    <div class="scrub"><span>Older</span><input type="range" id="hist" min="0" max="0" value="0" step="1" aria-label="Scroll back through the recording"><span>Live</span><button id="live" style="display:none">Back to live</button><span id="histLbl">Showing live</span></div>
     <div class="tools">
       <button id="ble" class="bt">Connect laptop</button>
       <button id="play">Pause</button>
@@ -116,7 +121,7 @@ button.art{border-color:var(--warn);color:#ffe3a6}
       <input class="vh" type="file" id="file" accept=".csv,.txt,.xlsx,.xls">
       <button id="reset">Restart demo</button>
     </div>
-    <p class="hint"><b>Laptop link:</b> run run_ble_oximeter.bat on the laptop, then tap Connect laptop (open this page in the Bluefy browser on iPad). <b>Apple Pencil:</b> write or draw freely; circle an alarm dip and pause to label it real or artefact · drag a dashed line to move the alarm threshold · hover to read values. Fingers are ignored while drawing.</p>
+    <p class="hint"><b>Laptop link:</b> run run_ble_oximeter.bat on the laptop, then tap Connect laptop (open this page in the Bluefy browser on iPad). <b>Scroll back:</b> swipe the chart with a finger or use the slider. <b>Apple Pencil:</b> write or draw freely; circle an alarm dip and pause to label it real or artefact · drag a dashed line to move the alarm threshold · hover to read values. Fingers are ignored while drawing.</p>
   </div>
   <aside class="side">
     <div class="vits">
@@ -226,20 +231,22 @@ function addLabel(ep,lab,sample){
 
 /* ---------- canvas ---------- */
 const cv=$('#cv'),ctx=cv.getContext('2d'),fig=$('#fig');
+let viewEnd=null,pan=null;
 let G={},hover=null,stroke=null,drag=null,activeId=null,group=[],gTimer=null,gCands=[],lastP={x:0,y:0};
 const lanes=[{ch:'PR',min:40,max:200,col:C.pr,ticks:[60,100,140,180],unit:'bpm',name:'PR'},{ch:'SpO2',min:60,max:100,col:C.sp,ticks:[70,80,90,100],unit:'%',name:'SpO2'}];
 const vals=ln=>ln.ch==='PR'?S.pr:S.sp;
-const xOf=t=>G.L+(t-G.tS)/(WIN+FC)*G.pw;
-const tOfX=x=>G.tS+(x-G.L)/G.pw*(WIN+FC);
+const xOf=t=>G.L+(t-G.tS)/G.span*G.pw;
+const tOfX=x=>G.tS+(x-G.L)/G.pw*G.span;
 const yOf=(ln,v)=>ln.top+(1-(clampv(v,ln.min,ln.max)-ln.min)/(ln.max-ln.min))*G.lh;
 const vOfY=(ln,y)=>ln.min+(1-(y-ln.top)/G.lh)*(ln.max-ln.min);
 function geom(){
   const W=cv.clientWidth,H=cv.clientHeight,dpr=window.devicePixelRatio||1;
   if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
   ctx.setTransform(dpr,0,0,dpr,0,0);
-  const now=S.t.length?S.t[S.t.length-1]:0,L=44,R=10,T=10,B=26,gap=16;
-  const lh=(H-T-B-gap)/2;lanes[0].top=T;lanes[1].top=T+lh+gap;
-  G={W,H,L,R,T,B,pw:W-L-R,lh,now,tS:now-WIN};
+  const latest=S.t.length?S.t[S.t.length-1]:0,L=44,R=10,T=10,B=26,gap=16;
+  if(viewEnd!=null&&(viewEnd>=latest||viewEnd<(S.t[0]||0)))viewEnd=null;
+  const now=viewEnd==null?latest:viewEnd,win=W<600?90:WIN,lh=(H-T-B-gap)/2;lanes[0].top=T;lanes[1].top=T+lh+gap;
+  G={W,H,L,R,T,B,pw:W-L-R,lh,now,latest,win,span:win+FC,tS:now-win};
 }
 function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
 function drawInk(k){
@@ -280,7 +287,7 @@ function draw(){
   }
   const step=narrow?60:30;ctx.fillStyle=C.mute;ctx.textAlign='center';
   for(let s=Math.ceil(G.tS/step)*step;s<=now;s+=step){if(s<0)continue;const x=xOf(s);if(x<L+16)continue;ctx.fillText(fmt(s),x,H-8)}
-  ctx.fillStyle=C.ink;ctx.fillText('now',xn,H-8);if(!narrow){ctx.fillStyle=C.mute;ctx.fillText('forecast',(xn+L+pw)/2,H-8)}
+  ctx.fillStyle=C.ink;ctx.fillText(viewEnd==null?'now':fmt(now),xn,H-8);if(!narrow&&viewEnd==null){ctx.fillStyle=C.mute;ctx.fillText('forecast',(xn+L+pw)/2,H-8)}
   ctx.textAlign='left';ctx.strokeStyle='#ffffff55';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(xn,G.T);ctx.lineTo(xn,H-G.B);ctx.stroke();
   if(hover&&!stroke&&S.t.length){const t=Math.round(tOfX(hover.x)),i=t-S.t[0];
     if(i>=0&&i<S.t.length){const x=xOf(t);ctx.strokeStyle=C.pen;ctx.beginPath();ctx.moveTo(x,G.T);ctx.lineTo(x,H-G.B);ctx.stroke();
@@ -293,6 +300,7 @@ function pos(e){const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e
 function laneAt(y){return y<lanes[1].top-8?0:1}
 const allowed=e=>e.pointerType!=='touch'||fingerDraw;
 cv.addEventListener('pointerdown',e=>{
+  if(activeId==null&&e.pointerType==='touch'&&!fingerDraw){activeId=e.pointerId;cv.setPointerCapture(e.pointerId);pan={x:pos(e).x,end:G.now};return}
   if(activeId!=null||!allowed(e))return;
   if($('#pop').style.display==='block')closePop('note');
   clearTimeout(gTimer);
@@ -303,6 +311,7 @@ cv.addEventListener('pointerdown',e=>{
 });
 cv.addEventListener('pointermove',e=>{
   const p=pos(e);
+  if(pan&&e.pointerId===activeId){setView(pan.end-(p.x-pan.x)/G.pw*G.span);return}
   if(e.pointerId!==activeId){if(e.buttons===0&&e.pointerType!=='touch')hover=p;return}
   if(drag){const ln=drag.ln,lim=ln.ch==='PR'?[60,140]:[75,98];thr[ln.ch]=Math.round(clampv(vOfY(ln,p.y),lim[0],lim[1]));return}
   if(stroke){const ln=lanes[stroke.lane],evs=e.getCoalescedEvents?e.getCoalescedEvents():[e];
@@ -326,8 +335,16 @@ function showPop(){
   pop.style.left=clampv(lastP.x+12,8,G.W-238)+'px';pop.style.top=clampv(lastP.y-30,8,G.H-150)+'px';pop.style.display='block';
   pop.onclick=ev=>{const b=ev.target.closest('button');if(b)closePop(b.dataset.l)};
 }
+function setView(t){const n=S.t.length;if(!n)return;const latest=S.t[n-1],mn=Math.min(latest,S.t[0]+(G.win||WIN));
+  t=clampv(t,mn,latest);viewEnd=t>=latest-1?null:Math.round(t);syncHist()}
+function syncHist(){const h=$('#hist'),n=S.t.length;if(!n)return;const latest=S.t[n-1],mn=Math.min(latest,S.t[0]+(G.win||WIN));
+  h.min=mn;h.max=latest;h.value=viewEnd==null?latest:viewEnd;$('#live').style.display=viewEnd==null?'none':'';
+  $('#histLbl').textContent=viewEnd==null?'Showing live':'Showing '+fmt(viewEnd)+', '+fmt(latest-viewEnd)+' ago'}
+$('#hist').oninput=e=>setView(+e.target.value);
+$('#live').onclick=()=>{viewEnd=null;syncHist()};
 function endPtr(e){
   if(e.pointerId!==activeId)return;activeId=null;
+  if(pan){pan=null;return}
   if(drag){drag=null;hold=group.length>0;if(hold)gTimer=setTimeout(showPop,1200);process();update();return}
   const k=stroke;stroke=null;if(!k){hold=group.length>0;return}
   if(k.pts.length===1)k.pts.push({t:k.pts[0].t+.1,v:k.pts[0].v,w:k.pts[0].w});
@@ -339,6 +356,7 @@ cv.addEventListener('pointerup',endPtr);cv.addEventListener('pointercancel',endP
 /* ---------- side panel ---------- */
 function update(){
   const n=S.t.length-1;if(n<0)return;
+  syncHist();
   $('#vPR').textContent=isNaN(S.pr[n])?'--':S.pr[n];$('#vSP').textContent=isNaN(S.sp[n])?'--':S.sp[n];
   const fl=ch=>{const f=fc[ch];return f?(f.cross!=null?'Forecast: below '+thr[ch]+' in ~'+Math.round(f.cross)+' s':'30 s forecast '+Math.round(f.a+f.b*FC)):''};
   $('#sPR').textContent=fl('PR');$('#sSP').textContent=fl('SpO2');
@@ -415,7 +433,7 @@ function init(){
 }
 $('#play').onclick=()=>{paused=!paused;$('#play').textContent=paused?'Play':'Pause'};
 document.querySelectorAll('[data-sp]').forEach(b=>b.onclick=()=>{speed=+b.dataset.sp;document.querySelectorAll('[data-sp]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
-$('#finger').onchange=e=>{fingerDraw=e.target.checked};
+$('#finger').onchange=e=>{fingerDraw=e.target.checked;document.body.classList.toggle('fd',fingerDraw)};
 $('#undo').onclick=()=>{const k=inks.pop();if(k&&k.labels)labels=labels.filter(l=>!k.labels.includes(l));train();process();update()};
 $('#reset').onclick=init;
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText($('#sum').textContent);$('#copy').textContent='Copied'}catch(e){$('#copy').textContent='Select the text to copy'}setTimeout(()=>$('#copy').textContent='Copy note',1800)};
